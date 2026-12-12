@@ -1,6 +1,6 @@
 # Architecture
 
-Diagrams for the current implementation and the proposed variants. Solid green boxes are implemented, grey boxes are shared components from `auth-support`, and dashed amber boxes are proposals for M2 that the team still has to confirm.
+Diagrams of the four variants. Solid green boxes are implemented, grey boxes are shared components from `auth-support`, and dashed amber boxes are planned.
 
 ## 1. Modules
 
@@ -9,16 +9,15 @@ Every variant implements the same `auth-api` contract, so the same tests and ben
 ```mermaid
 flowchart LR
     classDef done fill:#E6F4F1,stroke:#0E7C66,color:#132033
-    classDef planned fill:#FFF7ED,stroke:#B45309,stroke-dasharray:5 4,color:#132033
 
     api["<b>auth-api</b><br/>AuthService, MfaCapableAuthService,<br/>AuthorizationService, DTOs, AuthFailure"]:::done
     support["<b>auth-support</b><br/>hashing and token strategies,<br/>event bus, RBAC"]:::done
     layered["<b>auth-layered</b><br/>layered variant + demo"]:::done
     evt["<b>auth-event_driven</b><br/>base auth variant + demo"]:::done
-    god["<b>god-class variant</b>"]:::planned
-    hex["<b>hexagonal variant</b>"]:::planned
-    tests["<b>contract tests</b><br/>written against auth-api,<br/>run on every variant"]:::planned
-    bench["<b>JMH benchmarks</b><br/>same workload<br/>for every variant"]:::planned
+    god["<b>auth-godclass</b><br/>god-class baseline + demo"]:::done
+    hex["<b>auth-hexagonal</b><br/>hexagonal variant + demo"]:::done
+    tests["<b>auth-contract-tests</b><br/>the same behavior tests<br/>for every variant"]:::done
+    bench["<b>auth-benchmarks</b><br/>same workload<br/>for every variant"]:::done
 
     support --> api
     layered --> support
@@ -26,10 +25,10 @@ flowchart LR
     god --> api
     hex --> support
     tests --> api
-    bench --> api
+    bench --> god & layered & hex & evt
 ```
 
-Arrows point from a module to the module it depends on. Tests and benchmarks are written only against `auth-api`; each variant provides a factory for its configured service, so the same suite runs unchanged on every variant. The god-class variant is drawn without `auth-support` because its purpose is to concentrate the logic in one place; it should still use the same hashing and token algorithms so that performance stays comparable.
+Arrows point from a module to the module it depends on. The contract tests know only `auth-api`; every variant uses them as a test dependency and builds its own service, so the same suite runs unchanged on all of them. The benchmarks build the four variants in one place (`Variant`) and then call them only through `AuthService`. The god class does not use `auth-support`, because its purpose is to concentrate the logic in one place; it has its own copy of the same hashing and token algorithms, so that performance stays comparable.
 
 ## 2. Layered variant (implemented)
 
@@ -165,67 +164,72 @@ sequenceDiagram
 
 If a challenge issued at registration is still valid, `login` returns that challenge instead of issuing a new one (no new `MfaChallengeIssued` event).
 
-## 5. Proposed variants (to be confirmed for M2)
+## 5. The other variants
 
-The diagrams show the target state. Each new variant first implements the base `AuthService` and gets MFA (change request CR2) in a separate pull request, so that the cost of the change can be measured.
+Each of them first implemented the base `AuthService`, without MFA. MFA is change request CR2 and is added in a separate pull request, so that the cost of the change can be measured.
 
-### 5.1 God class (anti-pattern baseline)
+### 5.1 God class (anti-pattern baseline, with MFA)
 
-As described in the original project plan: a single `AuthManager` that still implements the shared contract, so the same tests and benchmarks apply.
+A single class that implements the shared contract, so the same tests and benchmarks apply. Details: [`auth-godclass-readme.md`](../auth-godclass/auth-godclass-readme.md).
 
 ```mermaid
 flowchart LR
-    classDef planned fill:#FFF7ED,stroke:#B45309,stroke-dasharray:5 4,color:#132033
-    client["Demo, tests, benchmarks"] --> god["<b>AuthManager</b> (god class)<br/>implements MfaCapableAuthService<br/><br/>hard-coded algorithms<br/>singleton / global state<br/>one large if/else<br/>role checks scattered in the code"]:::planned
+    classDef done fill:#E6F4F1,stroke:#0E7C66,color:#132033
+    client["Demo, tests, benchmarks"] --> god["<b>AuthManager</b> (god class)<br/>implements MfaCapableAuthService<br/>and AuthorizationService<br/><br/>hard-coded algorithms<br/>singleton with global state<br/>one large if/else<br/>role checks in several places"]:::done
 ```
 
-### 5.2 Hexagonal (ports and adapters)
+### 5.2 Hexagonal (ports and adapters; MFA planned)
 
-The outbound ports belong to the core: the core defines them and depends only on them. Each dotted arrow points from an adapter to the port it implements.
+The outbound ports belong to the core: the core defines them and depends only on them. Each dotted arrow points from an adapter to the port it implements. Details: [`auth-hexagonal-readme.md`](../auth-hexagonal/auth-hexagonal-readme.md).
 
 ```mermaid
 flowchart LR
+    classDef done fill:#E6F4F1,stroke:#0E7C66,color:#132033
     classDef planned fill:#FFF7ED,stroke:#B45309,stroke-dasharray:5 4,color:#132033
 
     subgraph driving["Driving adapters"]
-        cli["Demo"]:::planned
-        tst["Contract tests"]:::planned
-        jmh["Benchmarks"]:::planned
+        cli["HexagonalDemo"]:::done
+        tst["Contract tests"]:::done
+        jmh["Benchmarks"]:::done
     end
     subgraph core["Application core"]
-        inport["Inbound port<br/>MfaCapableAuthService"]:::planned
-        usecases["Use cases<br/>register, login, MFA,<br/>refresh, logout"]:::planned
+        inport["Inbound port<br/>AuthService"]:::done
+        usecases["AuthApplicationService<br/>register, login, verify,<br/>refresh, logout"]:::done
         subgraph outports["Outbound ports"]
-            store["UserStore"]:::planned
-            hashp["PasswordHashing"]:::planned
-            tokp["TokenIssuer"]:::planned
+            store["UserStore"]:::done
+            hashp["PasswordHashing"]:::done
+            tokp["TokenIssuer"]:::done
+            sess["SessionStore"]:::done
+            evp["EventSink"]:::done
             mfap["MfaCodeSender"]:::planned
-            evp["EventSink"]:::planned
         end
     end
     subgraph driven["Driven adapters"]
-        mem["In-memory store"]:::planned
-        sha["SHA-256 hasher"]:::planned
-        hmac["HMAC tokens"]:::planned
-        con["Console sender"]:::planned
-        ebus["Event bus"]:::planned
+        mem["InMemoryUserStore"]:::done
+        sha["Sha256HashingAdapter"]:::done
+        hmac["HmacTokenAdapter"]:::done
+        ses["InMemorySessionStore"]:::done
+        ebus["EventBusSink"]:::done
+        con["Code sender"]:::planned
     end
 
     cli --> inport
     tst --> inport
     jmh --> inport
     inport --> usecases
-    usecases --> store & hashp & tokp & mfap & evp
+    usecases --> store & hashp & tokp & sess & evp & mfap
     store ~~~ mem
     hashp ~~~ sha
     tokp ~~~ hmac
-    mfap ~~~ con
+    sess ~~~ ses
     evp ~~~ ebus
+    mfap ~~~ con
     mem -.-> store
     sha -.-> hashp
     hmac -.-> tokp
-    con -.-> mfap
+    ses -.-> sess
     ebus -.-> evp
+    con -.-> mfap
 ```
 
 ### 5.3 Event-driven (base authentication implemented; MFA deferred)
