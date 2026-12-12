@@ -11,6 +11,7 @@
 
     <modules>
         <module>auth-api</module>
+        <module>auth-contract-tests</module>
         <module>auth-support</module>
         <module>auth-layered</module>
     </modules>

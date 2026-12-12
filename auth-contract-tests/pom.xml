@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.saps.auth</groupId>
+        <artifactId>auth-study</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+    <artifactId>auth-contract-tests</artifactId>
+
+    <dependencies>
+        <!-- Only the contract: the suite must not know how any variant is built. -->
+        <dependency>
+            <groupId>com.saps.auth</groupId>
+            <artifactId>auth-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- Compile scope, because the suite is in src/main and the variants use it as a test dependency. -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>5.10.2</version>
+        </dependency>
+    </dependencies>
+</project>
