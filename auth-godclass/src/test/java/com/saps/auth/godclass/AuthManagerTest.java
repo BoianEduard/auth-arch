@@ -7,6 +7,7 @@ import com.saps.auth.api.AuthToken;
 import com.saps.auth.api.Identity;
 import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.Permission;
 import com.saps.auth.api.RefreshToken;
 import com.saps.auth.api.RegisterRequest;
@@ -20,6 +21,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,6 +45,7 @@ class AuthManagerTest {
     private static final Permission USERS_MANAGE = Permission.of("users:manage");
 
     private final AuthManager auth = AuthManager.getInstance();
+    private final Map<String, String> mfaCodes = new HashMap<>();
     private Instant now;
 
     @BeforeEach
@@ -62,7 +66,7 @@ class AuthManagerTest {
             public Clock withZone(ZoneId zone) {
                 return this;
             }
-        });
+        }, mfaCodes::put);
     }
 
     // ---- global state ----
@@ -84,7 +88,7 @@ class AuthManagerTest {
         auth.assignRole("alice", "ADMIN");
         Identity alice = auth.verify(session.accessToken().value());
 
-        auth.reset(Clock.fixed(now, ZoneOffset.UTC));
+        auth.reset(Clock.fixed(now, ZoneOffset.UTC), mfaCodes::put);
 
         assertFalse(auth.isAllowed(alice, PROFILE_READ));
         assertFailure(AuthFailure.INVALID_REFRESH_TOKEN, () -> auth.refresh(session.refreshToken()));
@@ -264,7 +268,8 @@ class AuthManagerTest {
 
     private AuthSession login(String username) {
         LoginResult result = auth.login(new LoginRequest(username, PASSWORD, RequestContext.unknown()));
-        return assertInstanceOf(LoginResult.Authenticated.class, result).session();
+        String challenge = assertInstanceOf(LoginResult.MfaRequired.class, result).challengeToken();
+        return auth.completeMfa(new MfaVerifyRequest(challenge, mfaCodes.get(username)));
     }
 
     private static AuthException assertFailure(AuthFailure expected, Executable action) {

@@ -28,9 +28,9 @@ JAR = REPO / "auth-benchmarks" / "target" / "benchmarks.jar"
 VARIANTS = ["GOD_CLASS", "LAYERED", "HEXAGONAL", "EVENT_DRIVEN"]
 OPERATIONS = ["verify", "refresh", "login", "loginWrongPassword"]
 
-# Login is compared only between variants with the same MFA support. Layered is
-# the only one with MFA for now, so its login does more work than the others.
-NOT_COMPARABLE = {("login", "LAYERED")}
+# Login is compared only between variants with the same MFA support. These two do
+# not have MFA yet, so their login does less work than the others.
+NOT_COMPARABLE = {("login", "HEXAGONAL"), ("login", "EVENT_DRIVEN")}
 
 SCENARIOS = {
     "avgt": ["-bm", "avgt", "-tu", "ns", "-t", "1"],      # mean latency, one client

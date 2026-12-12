@@ -36,9 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * {@link #createFixture}.
  *
  * <p>The suite uses only auth-api. Lifetimes are read from the returned tokens,
- * so no variant constant is repeated here. MFA is covered separately, with
- * change request CR2. Logout with a valid access token and an unknown refresh
- * token is left out until the team settles the expected result.
+ * so no variant constant is repeated here. MFA is covered by
+ * {@link MfaContractTest}. Logout with a valid access token and an unknown
+ * refresh token is left out until the team settles the expected result.
  */
 public abstract class AuthServiceContractTest {
 

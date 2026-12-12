@@ -5,13 +5,18 @@ import com.saps.auth.api.AuthSession;
 import com.saps.auth.api.Identity;
 import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.Permission;
 import com.saps.auth.api.RegisterRequest;
 import com.saps.auth.api.RequestContext;
 
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.Map;
+
 /**
- * Scripted console demo of the god-class baseline (no MFA yet; MFA is change
- * request CR2). There is nothing to wire: everything is inside AuthManager.
+ * Scripted console demo of the god-class baseline. The only thing to configure
+ * is how MFA codes are sent; everything else is inside AuthManager.
  */
 public final class Demo {
 
@@ -20,6 +25,11 @@ public final class Demo {
 
     public static void main(String[] args) {
         AuthManager auth = AuthManager.getInstance();
+        Map<String, String> mfaCodes = new HashMap<>();
+        auth.reset(Clock.systemUTC(), (username, code) -> {
+            System.out.println("MFA code for " + username + ": " + code);
+            mfaCodes.put(username, code);
+        });
         Permission profileRead = Permission.of("profile:read");
         Permission usersManage = Permission.of("users:manage");
         RequestContext ctx = new RequestContext("127.0.0.1");
@@ -31,7 +41,8 @@ public final class Demo {
         for (String name : new String[]{"alice", "bob"}) {
             String password = name.equals("alice") ? "correct-horse" : "battery-staple";
             LoginResult result = auth.login(new LoginRequest(name, password, ctx));
-            AuthSession session = ((LoginResult.Authenticated) result).session();
+            String challenge = ((LoginResult.MfaRequired) result).challengeToken();
+            AuthSession session = auth.completeMfa(new MfaVerifyRequest(challenge, mfaCodes.get(name)));
 
             Identity who = auth.verify(session.accessToken().value());
             System.out.println(name + " profile:read -> " + auth.isAllowed(who, profileRead));

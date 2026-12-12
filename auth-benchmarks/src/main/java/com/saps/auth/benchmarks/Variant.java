@@ -29,7 +29,7 @@ public enum Variant {
         @Override
         AuthService create(BiConsumer<String, String> mfaCodeDelivery) {
             AuthManager manager = AuthManager.getInstance();
-            manager.reset(CLOCK);
+            manager.reset(CLOCK, mfaCodeDelivery);
             return manager;
         }
     },
