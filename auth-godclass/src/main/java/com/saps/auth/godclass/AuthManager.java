@@ -2,13 +2,14 @@ package com.saps.auth.godclass;
 
 import com.saps.auth.api.AuthException;
 import com.saps.auth.api.AuthFailure;
-import com.saps.auth.api.AuthService;
 import com.saps.auth.api.AuthSession;
 import com.saps.auth.api.AuthToken;
 import com.saps.auth.api.AuthorizationService;
 import com.saps.auth.api.Identity;
 import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
+import com.saps.auth.api.MfaCapableAuthService;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.Permission;
 import com.saps.auth.api.RefreshToken;
 import com.saps.auth.api.RegisterRequest;
@@ -24,15 +25,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 
 /**
  * God-class baseline: the anti-pattern that the structured variants are
  * compared with. One class validates input, keeps users, roles and sessions,
- * hashes passwords, signs tokens and checks permissions.
+ * hashes passwords, sends MFA codes, signs tokens and checks permissions.
  *
  * <p>It has the problems named in the project plan: hard-coded algorithms, a
  * singleton with global state, one large if/else and role checks in several
@@ -40,11 +43,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * and the stored formats are the same as in the other variants, so a measured
  * difference comes from the structure and not from different work.
  */
-public final class AuthManager implements AuthService, AuthorizationService {
+public final class AuthManager implements MfaCapableAuthService, AuthorizationService {
 
     private static final byte[] SECRET = "dev-secret-change-me".getBytes(StandardCharsets.UTF_8);
     private static final Duration ACCESS_TOKEN_TTL = Duration.ofMinutes(15);
     private static final Duration REFRESH_TOKEN_TTL = Duration.ofDays(30);
+    private static final Duration MFA_CHALLENGE_TTL = Duration.ofSeconds(15);
     private static final Base64.Encoder URL_ENCODER = Base64.getUrlEncoder().withoutPadding();
 
     private static final AuthManager INSTANCE = new AuthManager();
@@ -54,10 +58,13 @@ public final class AuthManager implements AuthService, AuthorizationService {
     private Map<String, Set<String>> rolesByUser;
     private Map<String, RefreshSession> refreshSessions;
     private Set<String> revokedAccessTokens;
+    private Map<String, MfaChallenge> mfaChallenges;
+    private Map<String, String> registrationChallenges;
+    private BiConsumer<String, String> mfaCodeDelivery;
     private Clock clock;
 
     private AuthManager() {
-        reset(Clock.systemUTC());
+        reset(Clock.systemUTC(), (username, code) -> { });
     }
 
     public static AuthManager getInstance() {
@@ -65,16 +72,19 @@ public final class AuthManager implements AuthService, AuthorizationService {
     }
 
     /**
-     * Starts again with empty state and the given clock. Tests and benchmarks
-     * need it because there is only one instance. Not safe while other threads
-     * use the manager.
+     * Starts again with empty state, the given clock and the given way to send
+     * MFA codes (username, code). Tests and benchmarks need it because there is
+     * only one instance. Not safe while other threads use the manager.
      */
-    public void reset(Clock clock) {
+    public void reset(Clock clock, BiConsumer<String, String> mfaCodeDelivery) {
         // new maps, because clear() would keep the tables grown by the previous run
         passwordHashes = new ConcurrentHashMap<>();
         rolesByUser = new ConcurrentHashMap<>();
         refreshSessions = new ConcurrentHashMap<>();
         revokedAccessTokens = ConcurrentHashMap.newKeySet();
+        mfaChallenges = new ConcurrentHashMap<>();
+        registrationChallenges = new ConcurrentHashMap<>();
+        this.mfaCodeDelivery = mfaCodeDelivery;
         this.clock = clock;
     }
 
@@ -86,6 +96,16 @@ public final class AuthManager implements AuthService, AuthorizationService {
     @Override
     public LoginResult login(LoginRequest request) {
         return (LoginResult) handle("login", request, null);
+    }
+
+    @Override
+    public AuthSession completeMfa(MfaVerifyRequest request) {
+        return (AuthSession) handle("completeMfa", request, null);
+    }
+
+    @Override
+    public LoginResult.MfaRequired resendMfa(String challengeToken) {
+        return (LoginResult.MfaRequired) handle("resendMfa", challengeToken, null);
     }
 
     @Override
@@ -132,6 +152,8 @@ public final class AuthManager implements AuthService, AuthorizationService {
             // every new account gets the default role
             rolesByUser.computeIfAbsent(request.username(), key -> ConcurrentHashMap.newKeySet())
                     .add("USER");
+            registrationChallenges.put(request.username(),
+                    newMfaChallenge(request.username()).challengeToken());
             return null;
 
         } else if (action.equals("login")) {
@@ -153,7 +175,55 @@ public final class AuthManager implements AuthService, AuthorizationService {
                 // same error for "no such user" and "wrong password": no user enumeration
                 throw new AuthException(AuthFailure.INVALID_CREDENTIALS, "Invalid credentials");
             }
-            return new LoginResult.Authenticated(newSession(request.username()));
+            // a login soon after registration uses the code that was sent then
+            String registrationChallenge = registrationChallenges.remove(request.username());
+            if (registrationChallenge != null) {
+                MfaChallenge pending = mfaChallenges.get(registrationChallenge);
+                if (pending != null && clock.instant().isBefore(pending.expiresAt())) {
+                    return new LoginResult.MfaRequired(registrationChallenge, pending.expiresAt());
+                }
+                mfaChallenges.remove(registrationChallenge);
+            }
+            return newMfaChallenge(request.username());
+
+        } else if (action.equals("completeMfa")) {
+            MfaVerifyRequest request = (MfaVerifyRequest) first;
+            if (request == null || isBlank(request.challengeToken()) || isBlank(request.code())) {
+                throw new AuthException(AuthFailure.INVALID_INPUT, "MFA challenge and code required");
+            }
+            MfaChallenge challenge = mfaChallenges.get(request.challengeToken());
+            if (challenge == null) {
+                throw new AuthException(AuthFailure.MFA_INVALID_CODE, "Invalid or expired MFA challenge");
+            }
+            if (!clock.instant().isBefore(challenge.expiresAt())) {
+                throw new AuthException(AuthFailure.MFA_CHALLENGE_EXPIRED, "MFA challenge expired");
+            }
+            if (!MessageDigest.isEqual(challenge.code().getBytes(StandardCharsets.UTF_8),
+                    request.code().getBytes(StandardCharsets.UTF_8))) {
+                throw new AuthException(AuthFailure.MFA_INVALID_CODE, "Invalid or expired MFA challenge");
+            }
+            // only one caller can remove it, so the challenge works once
+            if (!mfaChallenges.remove(request.challengeToken(), challenge)) {
+                throw new AuthException(AuthFailure.MFA_INVALID_CODE, "Invalid or expired MFA challenge");
+            }
+            return newSession(challenge.username());
+
+        } else if (action.equals("resendMfa")) {
+            String challengeToken = (String) first;
+            if (isBlank(challengeToken)) {
+                throw new AuthException(AuthFailure.INVALID_INPUT, "MFA challenge required");
+            }
+            MfaChallenge previous = mfaChallenges.get(challengeToken);
+            if (previous == null) {
+                throw new AuthException(AuthFailure.MFA_INVALID_CODE, "Invalid or expired MFA challenge");
+            }
+            MfaChallenge renewed = new MfaChallenge(
+                    previous.username(), newMfaCode(), clock.instant().plus(MFA_CHALLENGE_TTL));
+            if (!mfaChallenges.replace(challengeToken, previous, renewed)) {
+                throw new AuthException(AuthFailure.MFA_INVALID_CODE, "Invalid or expired MFA challenge");
+            }
+            mfaCodeDelivery.accept(renewed.username(), renewed.code());
+            return new LoginResult.MfaRequired(challengeToken, renewed.expiresAt());
 
         } else if (action.equals("refresh")) {
             RefreshToken refreshToken = (RefreshToken) first;
@@ -236,6 +306,19 @@ public final class AuthManager implements AuthService, AuthorizationService {
         }
     }
 
+    private LoginResult.MfaRequired newMfaChallenge(String username) {
+        String challengeToken = UUID.randomUUID().toString();
+        MfaChallenge challenge = new MfaChallenge(
+                username, newMfaCode(), clock.instant().plus(MFA_CHALLENGE_TTL));
+        mfaChallenges.put(challengeToken, challenge);
+        mfaCodeDelivery.accept(username, challenge.code());
+        return new LoginResult.MfaRequired(challengeToken, challenge.expiresAt());
+    }
+
+    private String newMfaCode() {
+        return String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+    }
+
     private AuthSession newSession(String username) {
         Instant accessExpiresAt = clock.instant().plus(ACCESS_TOKEN_TTL);
         String payload = "v2|" + base64Url(username.getBytes(StandardCharsets.UTF_8))
@@ -311,5 +394,8 @@ public final class AuthManager implements AuthService, AuthorizationService {
     }
 
     private record RefreshSession(String username, String accessToken, Instant expiresAt) {
+    }
+
+    private record MfaChallenge(String username, String code, Instant expiresAt) {
     }
 }
