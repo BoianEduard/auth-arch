@@ -1,0 +1,5 @@
+variant,files,lines,main_class,main_class_lines,complexity,highest_method,uses_api,uses_support,uses_own_module,god_class_rule
+God class,1,262,AuthManager,262,85,53,12,0,0,yes
+Layered (with MFA),4,266,LayeredAuthService,242,71,13,11,4,2,no
+Hexagonal,14,340,AuthApplicationService,146,42,12,10,0,7,no
+Event-driven,4,177,EventDrivenAuthService,153,45,13,10,4,2,no
