@@ -13,6 +13,7 @@
         <module>auth-api</module>
         <module>auth-support</module>
         <module>auth-layered</module>
+        <module>auth-hexagonal</module>
     </modules>
 
     <properties>

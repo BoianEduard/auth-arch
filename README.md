@@ -38,7 +38,7 @@ All variants should expose the same `auth-api` contract and implement equivalent
 |---|---|---|
 | Layered | In progress | Presentation/service/data separation; current runnable baseline. |
 | God-class baseline | Planned | Intentionally concentrated logic and dependencies, used as the less-structured comparison. |
-| Hexagonal | Planned | Ports and adapters isolate application logic from external systems. |
+| Hexagonal | Implemented (base, no MFA) | Ports and adapters isolate application logic from external systems. |
 | Event-driven | Planned | Events decouple selected workflows and reactions. |
 
 Diagrams of the current implementation and of the proposed variants: [`docs/architecture.md`](docs/architecture.md).
@@ -61,6 +61,7 @@ Current Maven modules:
 | `auth-api` | Shared service interfaces, DTOs, and typed failures. |
 | `auth-support` | Shared hashing/token strategies, event plumbing, and RBAC components. |
 | `auth-layered` | Layered implementation and demo composition root. |
+| `auth-hexagonal` | Hexagonal implementation (application core, outbound ports, adapters), demo and factory. |
 
 ## Design patterns and where they are used
 
@@ -75,6 +76,10 @@ These are the patterns present in the current code, without the patterns planned
 | **Observer / publish-subscribe** | The service publishes registration, login, MFA, refresh, and logout events. Listeners subscribe independently; the default-role listener assigns the USER role after registration. |
 | **Constructor / dependency injection** | Dependencies are created and wired at the composition root, then passed into consumers through constructors. |
 | **Decorator** | The demo wraps the event publisher so that every published event is also appended to `auth-events.log`, without changing the service or the event bus. |
+| **Ports and Adapters (hexagonal variant)** | `AuthApplicationService` implements the inbound port `AuthService` and depends only on the outbound ports in `application.port.out` (`UserStore`, `PasswordHashing`, `TokenIssuer`, `SessionStore`, `EventSink`). It imports nothing from `auth-support` or from the adapters. |
+| **Adapter (hexagonal variant)** | `Sha256HashingAdapter` and `HmacTokenAdapter` wrap the shared `auth-support` strategies; `EventBusSink` translates the core's facts into `AuthEvent`s on the shared bus, so existing listeners keep working. |
+| **Dependency inversion (hexagonal variant)** | The ports are owned by the core and implemented by the adapters, so dependencies point inward. Session state, which the layered service keeps in its own maps, is behind the `SessionStore` port. |
+| **Composition root / factory (hexagonal variant)** | `HexagonalAuthFactory` is the only place that knows the core and the concrete adapters; contract tests and benchmarks obtain the configured `AuthService` from it. |
 
 
 ## Implemented so far
@@ -90,7 +95,10 @@ These are the patterns present in the current code, without the patterns planned
 - [x] Added random six-digit MFA challenges that expire after 15 seconds and can be resent.
 - [x] Fixed the interactive demo stopping with an exception on invalid input (registration, login, MFA code).
 - [ ] Implement and connect the God-class
-- [ ] Implement and connect the hexagonal and event-driven variants.
+- [x] Implemented the hexagonal variant without MFA (`auth-hexagonal`): application core, five outbound ports, in-memory/strategy/event-bus adapters, scripted demo and factory.
+- [ ] Add MFA (CR2) to the hexagonal variant in a separate pull request.
+- [ ] Add automated tests for the hexagonal variant (core with fake ports, then adapters).
+- [ ] Implement and connect the event-driven variant.
 - [ ] Add automated tests covering equivalent behavior in each variant.
 - [ ] Add the planned change requests and measurement scripts/results.
 - [ ] Create the required `M1`, `M2`, and `M3` tags (`M1` created).
@@ -167,4 +175,5 @@ Requires JDK 17+ and Maven.
 ```bash
 mvn -q install
 mvn -q -pl auth-layered exec:java
+mvn -q -pl auth-hexagonal exec:java
 ```
