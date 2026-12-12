@@ -9,13 +9,16 @@ import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
 import com.saps.auth.api.RefreshToken;
 import com.saps.auth.api.RegisterRequest;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.RequestContext;
+import com.saps.auth.contract.MutableClock;
 import com.saps.auth.hexagonal.testsupport.FakeHashing;
+import com.saps.auth.hexagonal.testsupport.FakeMfaChallengeStore;
 import com.saps.auth.hexagonal.testsupport.FakeSessionStore;
 import com.saps.auth.hexagonal.testsupport.FakeTokenIssuer;
 import com.saps.auth.hexagonal.testsupport.FakeUserStore;
-import com.saps.auth.hexagonal.testsupport.MutableClock;
 import com.saps.auth.hexagonal.testsupport.RecordingEventSink;
+import com.saps.auth.hexagonal.testsupport.RecordingMfaCodeSender;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -44,6 +47,7 @@ class AuthApplicationServiceTest {
     private MutableClock clock;
     private FakeUserStore users;
     private RecordingEventSink events;
+    private RecordingMfaCodeSender codes;
     private AuthApplicationService service;
 
     @BeforeEach
@@ -51,11 +55,14 @@ class AuthApplicationServiceTest {
         clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
         users = new FakeUserStore();
         events = new RecordingEventSink();
+        codes = new RecordingMfaCodeSender();
         service = new AuthApplicationService(
                 users,
                 new FakeHashing(),
                 new FakeTokenIssuer(clock),
                 new FakeSessionStore(),
+                new FakeMfaChallengeStore(),
+                codes,
                 events,
                 clock);
     }
@@ -68,7 +75,7 @@ class AuthApplicationServiceTest {
 
         String storedHash = users.findByUsername("alice").orElseThrow().passwordHash();
         assertNotEquals(PASSWORD, storedHash);
-        assertEquals(List.of("userRegistered:alice"), events.events());
+        assertEquals(List.of("userRegistered:alice", "mfaChallengeIssued:alice"), events.events());
     }
 
     @Test
@@ -88,21 +95,28 @@ class AuthApplicationServiceTest {
 
         assertFailure(AuthFailure.USER_ALREADY_EXISTS,
                 () -> service.register(new RegisterRequest("alice", "another-password")));
-        assertEquals(List.of("userRegistered:alice"), events.events());
+        assertEquals(List.of("userRegistered:alice", "mfaChallengeIssued:alice"), events.events());
     }
 
     // ---- login ----
 
     @Test
-    void loginWithValidCredentialsReturnsSession() {
+    void loginWithValidCredentialsAsksForTheSecondFactor() {
         service.register(new RegisterRequest("alice", PASSWORD));
 
         LoginResult result = service.login(new LoginRequest("alice", PASSWORD, CTX));
 
-        AuthSession session = assertInstanceOf(LoginResult.Authenticated.class, result).session();
+        assertInstanceOf(LoginResult.MfaRequired.class, result);
+        assertEquals(List.of("userRegistered:alice", "mfaChallengeIssued:alice"), events.events());
+    }
+
+    @Test
+    void completingTheChallengeOpensASessionAndReportsTheLogin() {
+        AuthSession session = registerAndLogin("alice");
+
         assertFalse(session.accessToken().value().isBlank());
         assertFalse(session.refreshToken().value().isBlank());
-        assertEquals(List.of("userRegistered:alice", "loginSucceeded:alice"), events.events());
+        assertEquals("loginSucceeded:alice", lastEvent());
     }
 
     @Test
@@ -256,7 +270,8 @@ class AuthApplicationServiceTest {
 
     private AuthSession login(String username) {
         LoginResult result = service.login(new LoginRequest(username, PASSWORD, CTX));
-        return assertInstanceOf(LoginResult.Authenticated.class, result).session();
+        LoginResult.MfaRequired challenge = assertInstanceOf(LoginResult.MfaRequired.class, result);
+        return service.completeMfa(new MfaVerifyRequest(challenge.challengeToken(), codes.lastCode(username)));
     }
 
     private String lastEvent() {

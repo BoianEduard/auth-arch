@@ -1,12 +1,13 @@
 package com.saps.auth.hexagonal.adapter.in;
 
 import com.saps.auth.api.AuthException;
-import com.saps.auth.api.AuthService;
 import com.saps.auth.api.AuthSession;
 import com.saps.auth.api.AuthorizationService;
 import com.saps.auth.api.Identity;
 import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
+import com.saps.auth.api.MfaCapableAuthService;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.Permission;
 import com.saps.auth.api.RegisterRequest;
 import com.saps.auth.api.RequestContext;
@@ -19,11 +20,13 @@ import com.saps.auth.support.rbac.RbacAuthorizationService;
 import com.saps.auth.support.rbac.Role;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Driving adapter: a scripted console demo of the hexagonal variant
- * (no MFA yet; MFA is change request CR2).
+ * Driving adapter: a scripted console demo of the hexagonal variant,
+ * including the second factor (change request CR2).
  */
 public final class HexagonalDemo {
 
@@ -44,7 +47,11 @@ public final class HexagonalDemo {
         bus.subscribe(new DefaultRoleAssigner(assignments, "USER"));
         bus.subscribe(event -> System.out.println("  [event] " + event));
 
-        AuthService auth = HexagonalAuthFactory.create(Clock.systemUTC(), bus);
+        Map<String, String> codes = new ConcurrentHashMap<>();
+        MfaCapableAuthService auth = HexagonalAuthFactory.create(Clock.systemUTC(), bus, (user, code) -> {
+            codes.put(user, code);
+            System.out.println("  [mfa code for " + user + "] " + code);
+        });
         RequestContext ctx = new RequestContext("127.0.0.1");
 
         auth.register(new RegisterRequest("alice", "correct-horse"));
@@ -53,8 +60,12 @@ public final class HexagonalDemo {
 
         for (String name : new String[]{"alice", "bob"}) {
             String password = name.equals("alice") ? "correct-horse" : "battery-staple";
-            LoginResult result = auth.login(new LoginRequest(name, password, ctx));
-            AuthSession session = ((LoginResult.Authenticated) result).session();
+            LoginResult.MfaRequired challenge =
+                    (LoginResult.MfaRequired) auth.login(new LoginRequest(name, password, ctx));
+            expectFailure(() -> auth.completeMfa(
+                    new MfaVerifyRequest(challenge.challengeToken(), "not-the-code")), "wrong MFA code");
+            AuthSession session = auth.completeMfa(
+                    new MfaVerifyRequest(challenge.challengeToken(), codes.get(name)));
 
             Identity who = auth.verify(session.accessToken().value());
             System.out.println(name + " profile:read -> " + authz.isAllowed(who, profileRead));

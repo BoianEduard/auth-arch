@@ -44,4 +44,14 @@ public final class EventBusSink implements EventSink {
     public void sessionLoggedOut(String username, Instant at) {
         publisher.publish(new AuthEvent.SessionLoggedOut(username, at));
     }
+
+    @Override
+    public void mfaChallengeIssued(String username, Instant at) {
+        publisher.publish(new AuthEvent.MfaChallengeIssued(username, at));
+    }
+
+    @Override
+    public void mfaCodeResent(String username, Instant at) {
+        publisher.publish(new AuthEvent.MfaCodeResent(username, at));
+    }
 }

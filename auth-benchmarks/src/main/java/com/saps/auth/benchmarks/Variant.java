@@ -46,7 +46,7 @@ public enum Variant {
     HEXAGONAL {
         @Override
         AuthService create(BiConsumer<String, String> mfaCodeDelivery) {
-            return HexagonalAuthFactory.create(CLOCK, events());
+            return HexagonalAuthFactory.create(CLOCK, events(), mfaCodeDelivery);
         }
     },
 

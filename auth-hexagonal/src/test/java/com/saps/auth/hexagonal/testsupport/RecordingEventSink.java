@@ -40,4 +40,14 @@ public final class RecordingEventSink implements EventSink {
     public void sessionLoggedOut(String username, Instant at) {
         events.add("sessionLoggedOut:" + username);
     }
+
+    @Override
+    public void mfaChallengeIssued(String username, Instant at) {
+        events.add("mfaChallengeIssued:" + username);
+    }
+
+    @Override
+    public void mfaCodeResent(String username, Instant at) {
+        events.add("mfaCodeResent:" + username);
+    }
 }

@@ -2,42 +2,54 @@ package com.saps.auth.hexagonal.application;
 
 import com.saps.auth.api.AuthException;
 import com.saps.auth.api.AuthFailure;
-import com.saps.auth.api.AuthService;
 import com.saps.auth.api.AuthSession;
 import com.saps.auth.api.AuthToken;
 import com.saps.auth.api.Identity;
 import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
+import com.saps.auth.api.MfaCapableAuthService;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.RefreshToken;
 import com.saps.auth.api.RegisterRequest;
+import com.saps.auth.hexagonal.application.domain.MfaChallenge;
 import com.saps.auth.hexagonal.application.domain.RefreshSession;
 import com.saps.auth.hexagonal.application.domain.User;
 import com.saps.auth.hexagonal.application.port.out.EventSink;
+import com.saps.auth.hexagonal.application.port.out.MfaChallengeStore;
+import com.saps.auth.hexagonal.application.port.out.MfaCodeSender;
 import com.saps.auth.hexagonal.application.port.out.PasswordHashing;
 import com.saps.auth.hexagonal.application.port.out.SessionStore;
 import com.saps.auth.hexagonal.application.port.out.TokenIssuer;
 import com.saps.auth.hexagonal.application.port.out.UserStore;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Application core of the hexagonal variant. It implements the inbound port
- * ({@link AuthService}, defined in auth-api) and talks to the outside world
+ * ({@link MfaCapableAuthService}, defined in auth-api) and talks to the outside world
  * only through the outbound ports in {@code application.port.out}.
  * It imports nothing from auth-support or from any adapter.
  */
-public final class AuthApplicationService implements AuthService {
+public final class AuthApplicationService implements MfaCapableAuthService {
 
+    private static final SecureRandom MFA_RANDOM = new SecureRandom();
+    private static final Duration MFA_CHALLENGE_TTL = Duration.ofSeconds(15);
     private static final Duration REFRESH_TOKEN_TTL = Duration.ofDays(30);
 
     private final UserStore users;
     private final PasswordHashing hashing;
     private final TokenIssuer tokens;
     private final SessionStore sessions;
+    private final MfaChallengeStore challenges;
+    private final MfaCodeSender codeSender;
     private final EventSink events;
     private final Clock clock;
 
@@ -45,12 +57,16 @@ public final class AuthApplicationService implements AuthService {
                                   PasswordHashing hashing,
                                   TokenIssuer tokens,
                                   SessionStore sessions,
+                                  MfaChallengeStore challenges,
+                                  MfaCodeSender codeSender,
                                   EventSink events,
                                   Clock clock) {
         this.users = users;
         this.hashing = hashing;
         this.tokens = tokens;
         this.sessions = sessions;
+        this.challenges = challenges;
+        this.codeSender = codeSender;
         this.events = events;
         this.clock = clock;
     }
@@ -73,6 +89,8 @@ public final class AuthApplicationService implements AuthService {
             throw new AuthException(AuthFailure.USER_ALREADY_EXISTS, "Username taken");
         }
         events.userRegistered(user.username(), clock.instant());
+        LoginResult.MfaRequired registrationChallenge = issueMfaChallenge(user.username());
+        challenges.rememberRegistrationChallenge(user.username(), registrationChallenge.challengeToken());
     }
 
     @Override
@@ -91,8 +109,61 @@ public final class AuthApplicationService implements AuthService {
             throw new AuthException(AuthFailure.INVALID_CREDENTIALS, "Invalid credentials");
         }
 
-        events.loginSucceeded(request.username(), clock.instant());
-        return new LoginResult.Authenticated(issueSession(request.username()));
+        // a code sent when the user registered is reused if it has not expired yet
+        Optional<String> registrationToken = challenges.takeRegistrationChallenge(request.username());
+        if (registrationToken.isPresent()) {
+            Optional<MfaChallenge> pending = challenges.find(registrationToken.get());
+            if (pending.isPresent() && clock.instant().isBefore(pending.get().expiresAt())) {
+                return new LoginResult.MfaRequired(registrationToken.get(), pending.get().expiresAt());
+            }
+            pending.ifPresent(expired -> challenges.remove(registrationToken.get(), expired));
+        }
+        return issueMfaChallenge(request.username());
+    }
+
+    @Override
+    public AuthSession completeMfa(MfaVerifyRequest request) {
+        if (request == null || isBlank(request.challengeToken()) || isBlank(request.code())) {
+            throw new AuthException(AuthFailure.INVALID_INPUT, "MFA challenge and code required");
+        }
+
+        MfaChallenge challenge = challenges.find(request.challengeToken())
+                .orElseThrow(AuthApplicationService::invalidMfaCode);
+        if (!clock.instant().isBefore(challenge.expiresAt())) {
+            events.loginFailed(challenge.username(), AuthFailure.MFA_CHALLENGE_EXPIRED, clock.instant());
+            throw new AuthException(AuthFailure.MFA_CHALLENGE_EXPIRED, "MFA challenge expired");
+        }
+        if (!MessageDigest.isEqual(
+                challenge.code().getBytes(StandardCharsets.UTF_8),
+                request.code().getBytes(StandardCharsets.UTF_8))) {
+            events.loginFailed(challenge.username(), AuthFailure.MFA_INVALID_CODE, clock.instant());
+            throw invalidMfaCode();
+        }
+        if (!challenges.remove(request.challengeToken(), challenge)) {
+            throw invalidMfaCode();
+        }
+
+        events.loginSucceeded(challenge.username(), clock.instant());
+        return issueSession(challenge.username());
+    }
+
+    @Override
+    public LoginResult.MfaRequired resendMfa(String challengeToken) {
+        if (isBlank(challengeToken)) {
+            throw new AuthException(AuthFailure.INVALID_INPUT, "MFA challenge required");
+        }
+
+        MfaChallenge previous = challenges.find(challengeToken)
+                .orElseThrow(AuthApplicationService::invalidMfaCode);
+        Instant expiresAt = clock.instant().plus(MFA_CHALLENGE_TTL);
+        MfaChallenge renewed = new MfaChallenge(previous.username(), generateMfaCode(), expiresAt);
+        if (!challenges.replace(challengeToken, previous, renewed)) {
+            throw invalidMfaCode();
+        }
+
+        events.mfaCodeResent(previous.username(), clock.instant());
+        codeSender.send(previous.username(), renewed.code());
+        return new LoginResult.MfaRequired(challengeToken, expiresAt);
     }
 
     @Override
@@ -167,8 +238,26 @@ public final class AuthApplicationService implements AuthService {
         return new AuthSession(accessToken, refreshToken);
     }
 
+    private LoginResult.MfaRequired issueMfaChallenge(String username) {
+        Instant expiresAt = clock.instant().plus(MFA_CHALLENGE_TTL);
+        String challengeToken = UUID.randomUUID().toString();
+        String code = generateMfaCode();
+        challenges.save(challengeToken, new MfaChallenge(username, code, expiresAt));
+        events.mfaChallengeIssued(username, clock.instant());
+        codeSender.send(username, code);
+        return new LoginResult.MfaRequired(challengeToken, expiresAt);
+    }
+
+    private static String generateMfaCode() {
+        return String.format(Locale.ROOT, "%06d", MFA_RANDOM.nextInt(1_000_000));
+    }
+
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static AuthException invalidMfaCode() {
+        return new AuthException(AuthFailure.MFA_INVALID_CODE, "Invalid or expired MFA challenge");
     }
 
     private static AuthException invalidRefreshToken() {

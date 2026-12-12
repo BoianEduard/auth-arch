@@ -19,4 +19,8 @@ public interface EventSink {
     void sessionRefreshed(String username, Instant at);
 
     void sessionLoggedOut(String username, Instant at);
+
+    void mfaChallengeIssued(String username, Instant at);
+
+    void mfaCodeResent(String username, Instant at);
 }
