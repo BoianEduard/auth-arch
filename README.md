@@ -39,7 +39,7 @@ All variants should expose the same `auth-api` contract and implement equivalent
 | Layered | In progress | Presentation/service/data separation; current runnable baseline. |
 | God-class baseline | Planned | Intentionally concentrated logic and dependencies, used as the less-structured comparison. |
 | Hexagonal | Implemented (base, no MFA) | Ports and adapters isolate application logic from external systems. |
-| Event-driven | Planned | Events decouple selected workflows and reactions. |
+| Event-driven | Implemented (base authentication) | Events decouple selected workflows and reactions; MFA is deferred. |
 
 Diagrams of the current implementation and of the proposed variants: [`docs/architecture.md`](docs/architecture.md).
 
@@ -52,7 +52,7 @@ The anticipated benefits and costs below are hypotheses to verify, not results.
 | Layered | A very common structure for a service like this; the first variant implemented. | Clear separation of presentation, service, and data; easy to follow. | Cross-cutting changes, such as recording the client IP in audit events, touch several layers; the service class grows with every feature. |
 | God class | The anti-pattern reference: the course project compares patterns with their associated anti-patterns. | Fewest indirections; possibly the lowest call overhead. | High coupling; most changes and most tests touch the same class. |
 | Hexagonal | Isolates the use cases from storage, hashing, tokens, and code delivery. | Replacing storage or another adapter stays local; the core can be tested without infrastructure. | More interfaces and wiring code. |
-| Event-driven | Several reactions (role assignment, MFA code delivery, audit logging) are natural event consumers. | New reactions can be added without changing the main flow. | The control flow is harder to follow; handler order and failures need explicit rules. |
+| Event-driven | Reactions such as role assignment and audit logging are natural event consumers. | New reactions can be added without changing the main flow. | The control flow is harder to follow; handler order and failures need explicit rules. |
 
 Current Maven modules:
 
@@ -62,6 +62,7 @@ Current Maven modules:
 | `auth-support` | Shared hashing/token strategies, event plumbing, and RBAC components. |
 | `auth-layered` | Layered implementation and demo composition root. |
 | `auth-hexagonal` | Hexagonal implementation (application core, outbound ports, adapters), demo and factory. |
+| `auth-event_driven` | Event-driven implementation and executable demo. |
 
 ## Design patterns and where they are used
 
@@ -92,13 +93,14 @@ These are the patterns present in the current code, without the patterns planned
 - [x] Added repository abstractions and in-memory user, role, and role-assignment repositories.
 - [x] Added RBAC authorization and default-role assignment through an observer/event-bus flow.
 - [x] Implemented the layered registration, login, token verification, and authorization demo.
+- [x] Implemented the base event-driven `AuthService` variant and its demos.
 - [x] Added random six-digit MFA challenges that expire after 15 seconds and can be resent.
 - [x] Fixed the interactive demo stopping with an exception on invalid input (registration, login, MFA code).
 - [ ] Implement and connect the God-class
 - [x] Implemented the hexagonal variant without MFA (`auth-hexagonal`): application core, five outbound ports, in-memory/strategy/event-bus adapters, scripted demo and factory.
 - [ ] Add MFA (CR2) to the hexagonal variant in a separate pull request.
 - [x] Added automated tests for the hexagonal variant (core with fake ports, adapters, wired smoke test).
-- [ ] Implement and connect the event-driven variant.
+- [x] Implement and connect the event-driven variant.
 - [ ] Add automated tests covering equivalent behavior in each variant.
 - [ ] Add the planned change requests and measurement scripts/results.
 - [ ] Create the required `M1`, `M2`, and `M3` tags (`M1` created).
@@ -176,4 +178,11 @@ Requires JDK 17+ and Maven.
 mvn -q install
 mvn -q -pl auth-layered exec:java
 mvn -q -pl auth-hexagonal exec:java
+```
+
+Run the event-driven demo, which exercises registration, login, event reactions,
+refresh-token rotation, logout, and authorization:
+
+```bash
+mvn -q -pl auth-event_driven exec:java
 ```
