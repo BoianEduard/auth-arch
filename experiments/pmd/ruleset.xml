@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<ruleset name="structure" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+    <description>Complexity of every class and method, and the god-class detection rule.</description>
+    <rule ref="category/java/design.xml/GodClass"/>
+    <rule ref="category/java/design.xml/CyclomaticComplexity">
+        <properties>
+            <property name="classReportLevel" value="1"/>
+            <property name="methodReportLevel" value="1"/>
+        </properties>
+    </rule>
+</ruleset>
