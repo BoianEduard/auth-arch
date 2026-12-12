@@ -36,12 +36,12 @@ All variants should expose the same `auth-api` contract and implement equivalent
 
 | Variant | Status | Description |
 |---|---|---|
-| Layered | In progress | Presentation/service/data separation; current runnable baseline. |
-| God-class baseline | Planned | Intentionally concentrated logic and dependencies, used as the less-structured comparison. |
+| Layered | Implemented, with MFA | Presentation/service/data separation; the first variant. |
+| God-class baseline | Implemented, with MFA | Intentionally concentrated logic and dependencies, used as the less-structured comparison. |
 | Hexagonal | Implemented (base, no MFA) | Ports and adapters isolate application logic from external systems. |
 | Event-driven | Implemented (base authentication) | Events decouple selected workflows and reactions; MFA is deferred. |
 
-Diagrams of the current implementation and of the proposed variants: [`docs/architecture.md`](docs/architecture.md).
+Diagrams of the variants: [`docs/architecture.md`](docs/architecture.md). How they differ and the first measurements: [`docs/milestones/M2.md`](docs/milestones/M2.md).
 
 ### Selection rationale
 
@@ -60,9 +60,12 @@ Current Maven modules:
 |---|---|
 | `auth-api` | Shared service interfaces, DTOs, and typed failures. |
 | `auth-support` | Shared hashing/token strategies, event plumbing, and RBAC components. |
+| `auth-godclass` | God-class baseline: one class with everything inside, and a demo. |
 | `auth-layered` | Layered implementation and demo composition root. |
 | `auth-hexagonal` | Hexagonal implementation (application core, outbound ports, adapters), demo and factory. |
 | `auth-event_driven` | Event-driven implementation and executable demo. |
+| `auth-contract-tests` | Behavior tests written only against `auth-api`; every variant runs them from its own module. |
+| `auth-benchmarks` | JMH benchmarks of the four variants. The scripts and the results are in [`experiments/`](experiments/README.md). |
 
 ## Design patterns and where they are used
 
@@ -82,6 +85,7 @@ These are the patterns present in the current code, without the patterns planned
 | **Dependency inversion (hexagonal variant)** | The ports are owned by the core and implemented by the adapters, so dependencies point inward. Session state, which the layered service keeps in its own maps, is behind the `SessionStore` port. |
 | **Composition root / factory (hexagonal variant)** | `HexagonalAuthFactory` is the only place that knows the core and the concrete adapters; contract tests and benchmarks obtain the configured `AuthService` from it. |
 
+The god-class baseline uses none of them on purpose. Its problems are listed in [its readme](auth-godclass/auth-godclass-readme.md).
 
 ## Implemented so far
 
@@ -96,16 +100,19 @@ These are the patterns present in the current code, without the patterns planned
 - [x] Implemented the base event-driven `AuthService` variant and its demos.
 - [x] Added random six-digit MFA challenges that expire after 15 seconds and can be resent.
 - [x] Fixed the interactive demo stopping with an exception on invalid input (registration, login, MFA code).
-- [ ] Implement and connect the God-class
+- [x] Implemented the god-class baseline (`auth-godclass`), then added MFA to it as change request CR2.
 - [x] Implemented the hexagonal variant without MFA (`auth-hexagonal`): application core, five outbound ports, in-memory/strategy/event-bus adapters, scripted demo and factory.
 - [ ] Add MFA (CR2) to the hexagonal variant in a separate pull request.
 - [x] Added automated tests for the hexagonal variant (core with fake ports, adapters, wired smoke test).
 - [x] Implement and connect the event-driven variant.
-- [ ] Add automated tests covering equivalent behavior in each variant.
-- [ ] Add the planned change requests and measurement scripts/results.
+- [x] Added automated tests covering equivalent behavior in each variant (`auth-contract-tests`).
+- [x] Added benchmarks, measurement scripts and the first results ([`experiments/`](experiments/README.md)).
+- [ ] Add MFA (CR2) to the event-driven variant in a separate pull request.
+- [ ] Add the other change requests: new hashing algorithm, audit logging, storage, new role or permission.
 - [ ] Create the required `M1`, `M2`, and `M3` tags (`M1` created).
 - [x] Produce the proposed architecture and diagrams ([`docs/architecture.md`](docs/architecture.md)).
 - [x] Produce the milestone 1 presentation ([`docs/presentations/M1.pdf`](docs/presentations/M1.pdf), source [`M1.pptx`](docs/presentations/M1.pptx)).
+- [x] Produce the milestone 2 presentation ([`docs/presentations/M2.pdf`](docs/presentations/M2.pdf), source [`M2.pptx`](docs/presentations/M2.pptx)).
 
 ## Experimental methodology
 
@@ -145,12 +152,14 @@ Team record (contributions, planned vs. completed work, difficulties, known limi
 
 ### Milestone 2 — Week 12: Implementation and preliminary evaluation
 
-- [ ] Demonstrate the implemented functionality and explain differences between variants.
-- [ ] Give a functional demonstration.
-- [ ] Run initial experiments and collect comparative measurements.
-- [ ] Add preliminary graphs/tables, interpretations, and limitations to the repository.
-- [ ] Describe encountered problems and any planning changes.
-- [ ] Present member contributions, sprint progress, and plan through M3.
+Team record (contributions, differences between variants, first results, problems, plan through M3): [`docs/milestones/M2.md`](docs/milestones/M2.md).
+
+- [x] Demonstrate the implemented functionality and explain differences between variants.
+- [x] Give a functional demonstration.
+- [x] Run initial experiments and collect comparative measurements.
+- [x] Add preliminary graphs/tables, interpretations, and limitations to the repository.
+- [x] Describe encountered problems and any planning changes.
+- [x] Present member contributions, sprint progress, and plan through M3.
 
 ### Milestone 3 — Week 14: Final evaluation and documentation
 
@@ -177,8 +186,11 @@ Requires JDK 17+ and Maven.
 ```bash
 mvn -q install
 mvn -q -pl auth-layered exec:java
+mvn -q -pl auth-godclass exec:java
 mvn -q -pl auth-hexagonal exec:java
 ```
+
+`mvn -q install` also runs the tests, including the shared contract tests on every variant.
 
 Run the event-driven demo, which exercises registration, login, event reactions,
 refresh-token rotation, logout, and authorization:
