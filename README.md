@@ -97,7 +97,7 @@ These are the patterns present in the current code, without the patterns planned
 - [ ] Implement and connect the God-class
 - [x] Implemented the hexagonal variant without MFA (`auth-hexagonal`): application core, five outbound ports, in-memory/strategy/event-bus adapters, scripted demo and factory.
 - [ ] Add MFA (CR2) to the hexagonal variant in a separate pull request.
-- [ ] Add automated tests for the hexagonal variant (core with fake ports, then adapters).
+- [x] Added automated tests for the hexagonal variant (core with fake ports, adapters, wired smoke test).
 - [ ] Implement and connect the event-driven variant.
 - [ ] Add automated tests covering equivalent behavior in each variant.
 - [ ] Add the planned change requests and measurement scripts/results.

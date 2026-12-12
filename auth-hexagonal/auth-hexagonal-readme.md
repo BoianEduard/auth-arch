@@ -153,7 +153,24 @@ AuthService auth = HexagonalAuthFactory.create(clock);                 // events
 AuthService auth = HexagonalAuthFactory.create(clock, eventPublisher); // events published
 ```
 
+## Tests
+
+Run them with:
+
+```bash
+mvn -q -pl auth-hexagonal test
+```
+
+| Test class | What it checks |
+|---|---|
+| `AuthApplicationServiceTest` | the core in isolation: every outbound port is a small hand-written fake (`src/test/.../testsupport`), and a `MutableClock` moves time by hand, so expiry is tested without sleeping. Covers register, login, verify, refresh (rotation, single use, expiry) and logout (idempotence, mismatched pair, incomplete session) |
+| `InMemoryUserStoreTest`, `InMemorySessionStoreTest` | adapter behavior, including the atomic compare-and-remove used by refresh rotation |
+| `EventBusSinkTest` | each fact reported by the core becomes the matching shared `AuthEvent` |
+| `HexagonalAuthFactoryTest` | smoke test of the wired variant with the real adapters and shared strategies |
+
+No mocking library is used: the fakes are a few lines each, which is itself a data point for H2 (test setup cost of the core). The shared contract suite, which runs the same scenarios on every variant, is a separate pull request.
+
 ## Planned in this variant
 
 - MFA as change request CR2 (new `MfaCodeSender` port, MFA use cases, `MfaCapableAuthService`), in a separate pull request.
-- Automated tests: core use cases against fake ports (no infrastructure), then the adapters, then the shared contract suite.
+- Participation in the shared contract suite through `HexagonalAuthFactory`.
