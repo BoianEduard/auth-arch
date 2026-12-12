@@ -69,7 +69,7 @@ public enum Variant {
                 Duration.ofMinutes(15), CLOCK);
     }
 
-    private static AuthEventPublisher events() {
+    static AuthEventPublisher events() {
         SimpleEventBus bus = new SimpleEventBus();
         bus.subscribe(new DefaultRoleAssigner(new InMemoryRoleAssignmentRepository(), "USER"));
         return bus;
