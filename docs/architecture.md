@@ -14,17 +14,17 @@ flowchart LR
     api["<b>auth-api</b><br/>AuthService, MfaCapableAuthService,<br/>AuthorizationService, DTOs, AuthFailure"]:::done
     support["<b>auth-support</b><br/>hashing and token strategies,<br/>event bus, RBAC"]:::done
     layered["<b>auth-layered</b><br/>layered variant + demo"]:::done
+    evt["<b>auth-event_driven</b><br/>base auth variant + demo"]:::done
     god["<b>god-class variant</b>"]:::planned
     hex["<b>hexagonal variant</b>"]:::planned
-    evt["<b>event-driven variant</b>"]:::planned
     tests["<b>contract tests</b><br/>written against auth-api,<br/>run on every variant"]:::planned
     bench["<b>JMH benchmarks</b><br/>same workload<br/>for every variant"]:::planned
 
     support --> api
     layered --> support
+    evt --> support
     god --> api
     hex --> support
-    evt --> support
     tests --> api
     bench --> api
 ```
@@ -228,17 +228,20 @@ flowchart LR
     ebus -.-> evp
 ```
 
-### 5.3 Event-driven
+### 5.3 Event-driven (base authentication implemented; MFA deferred)
 
 ```mermaid
 flowchart LR
-    classDef planned fill:#FFF7ED,stroke:#B45309,stroke-dasharray:5 4,color:#132033
+    classDef done fill:#E6F4F1,stroke:#0E7C66,color:#132033
+    classDef shared fill:#F2F5F7,stroke:#5B6675,color:#132033
 
-    client["Demo, tests, benchmarks"] --> handlers["<b>Auth handlers</b><br/>register, login, MFA,<br/>refresh, logout"]:::planned
-    handlers -->|"UserRegistered, MfaChallengeIssued,<br/>LoginSucceeded, SessionLoggedOut, ..."| bus(("Event bus")):::planned
-    bus --> roles["Role assignment"]:::planned
-    bus --> mfa["MFA code delivery"]:::planned
-    bus --> audit["Audit log"]:::planned
+    client["Demo"] --> handlers["<b>EventDrivenAuthService</b><br/>register, login, verify,<br/>refresh, logout"]:::done
+    handlers -->|"UserRegistered, LoginFailed,<br/>LoginSucceeded, SessionRefreshed,<br/>SessionLoggedOut"| bus(("SimpleEventBus")):::shared
+    bus --> roles["DefaultRoleAssigner"]:::shared
+    bus --> audit["Independent event observer"]:::done
 ```
 
-Whether events are delivered synchronously or asynchronously still has to be decided; it directly affects the latency measurements. If the MFA code travels inside an event, the audit consumer must not record it.
+The current module implements the base `AuthService` without MFA. The demo wires a
+default-role consumer and an independent event observer. MFA will be added in a
+separate future change. Event delivery currently uses the synchronous `SimpleEventBus`
+from `auth-support`.
