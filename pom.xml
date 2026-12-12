@@ -17,6 +17,7 @@
         <module>auth-layered</module>
         <module>auth-hexagonal</module>
         <module>auth-event_driven</module>
+        <module>auth-benchmarks</module>
     </modules>
 
     <properties>
