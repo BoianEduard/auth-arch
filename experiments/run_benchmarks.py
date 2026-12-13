@@ -28,10 +28,6 @@ JAR = REPO / "auth-benchmarks" / "target" / "benchmarks.jar"
 VARIANTS = ["GOD_CLASS", "LAYERED", "HEXAGONAL", "EVENT_DRIVEN"]
 OPERATIONS = ["verify", "refresh", "login", "loginWrongPassword"]
 
-# Login is compared only between variants with the same MFA support. These two do
-# not have MFA yet, so their login does less work than the others.
-NOT_COMPARABLE = {("login", "HEXAGONAL"), ("login", "EVENT_DRIVEN")}
-
 SCENARIOS = {
     "avgt": ["-bm", "avgt", "-tu", "ns", "-t", "1"],      # mean latency, one client
     "sample": ["-bm", "sample", "-tu", "ns", "-t", "1"],  # latency percentiles, one client
@@ -101,8 +97,7 @@ def main():
         environment_file.write_text(json.dumps(environment(), indent=2) + "\n")
 
     configurations = [(operation, variant, scenario)
-                      for operation in OPERATIONS for variant in VARIANTS for scenario in SCENARIOS
-                      if (operation, variant) not in NOT_COMPARABLE]
+                      for operation in OPERATIONS for variant in VARIANTS for scenario in SCENARIOS]
     for number in range(1, args.rounds + 1):
         target = raw / f"round-{number:02d}.json"
         if target.exists():

@@ -90,12 +90,9 @@ def draw_bars(rows, mode, scale, title, subtitle, unit, path):
 
 
 def draw(rows, rounds, folder):
-    missing = [VARIANT_NAMES[variant] for variant in VARIANTS
-               if not any(row["operation"] == "login" and row["variant"] == variant for row in rows)]
-    note = f"Login without {' and '.join(missing)}: not the same MFA support." if missing else ""
     draw_differences(rows, rounds, folder / "latency-vs-god-class.png")
-    draw_bars(rows, "avgt", 1000, "Mean latency per operation", f"One client, {rounds} rounds. {note}",
+    draw_bars(rows, "avgt", 1000, "Mean latency per operation", f"One client, {rounds} rounds.",
               "microseconds", folder / "latency.png")
-    draw_bars(rows, "thrpt", 1000, "Throughput per operation", f"Four clients, {rounds} rounds. {note}",
+    draw_bars(rows, "thrpt", 1000, "Throughput per operation", f"Four clients, {rounds} rounds.",
               "thousand operations per second", folder / "throughput.png")
     print("charts -> latency-vs-god-class.png, latency.png, throughput.png")

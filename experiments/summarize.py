@@ -67,9 +67,7 @@ def build_rows(data):
         for operation in OPERATIONS:
             baseline = [m["score"] for m in data[(mode, operation, BASELINE)]]
             for variant in VARIANTS:
-                metrics = data.get((mode, operation, variant))
-                if metrics is None:
-                    continue
+                metrics = data[(mode, operation, variant)]
                 values = [m["score"] for m in metrics]
                 median, low, high = interval(values)
                 row = {"mode": mode, "operation": operation, "variant": variant, "rounds": len(values),

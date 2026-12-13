@@ -38,7 +38,7 @@ All variants should expose the same `auth-api` contract and implement equivalent
 |---|---|---|
 | Layered | Implemented, with MFA | Presentation/service/data separation; the first variant. |
 | God-class baseline | Implemented, with MFA | Intentionally concentrated logic and dependencies, used as the less-structured comparison. |
-| Hexagonal | Implemented (base, no MFA) | Ports and adapters isolate application logic from external systems. |
+| Hexagonal | Implemented, with MFA | Ports and adapters isolate application logic from external systems. |
 | Event-driven | Implemented, with MFA | Events decouple authentication workflows and reactions. |
 
 Diagrams of the variants: [`docs/architecture.md`](docs/architecture.md). How they differ and the first measurements: [`docs/milestones/M2.md`](docs/milestones/M2.md).
@@ -80,10 +80,10 @@ These are the patterns present in the current code, without the patterns planned
 | **Observer / publish-subscribe** | The service publishes registration, login, MFA, refresh, and logout events. Listeners subscribe independently; the default-role listener assigns the USER role after registration. |
 | **Constructor / dependency injection** | Dependencies are created and wired at the composition root, then passed into consumers through constructors. |
 | **Decorator** | The demo wraps the event publisher so that every published event is also appended to `auth-events.log`, without changing the service or the event bus. |
-| **Ports and Adapters (hexagonal variant)** | `AuthApplicationService` implements the inbound port `AuthService` and depends only on the outbound ports in `application.port.out` (`UserStore`, `PasswordHashing`, `TokenIssuer`, `SessionStore`, `EventSink`). It imports nothing from `auth-support` or from the adapters. |
-| **Adapter (hexagonal variant)** | `Sha256HashingAdapter` and `HmacTokenAdapter` wrap the shared `auth-support` strategies; `EventBusSink` translates the core's facts into `AuthEvent`s on the shared bus, so existing listeners keep working. |
+| **Ports and Adapters (hexagonal variant)** | `AuthApplicationService` implements the inbound port `MfaCapableAuthService` and depends only on the outbound ports in `application.port.out` (`UserStore`, `PasswordHashing`, `TokenIssuer`, `SessionStore`, `MfaChallengeStore`, `MfaCodeSender`, `EventSink`). It imports nothing from `auth-support` or from the adapters. |
+| **Adapter (hexagonal variant)** | `Sha256HashingAdapter` and `HmacTokenAdapter` wrap the shared `auth-support` strategies; `CallbackMfaCodeSender` hands the MFA code to a callback; `EventBusSink` translates the core's facts into `AuthEvent`s on the shared bus, so existing listeners keep working. |
 | **Dependency inversion (hexagonal variant)** | The ports are owned by the core and implemented by the adapters, so dependencies point inward. Session state, which the layered service keeps in its own maps, is behind the `SessionStore` port. |
-| **Composition root / factory (hexagonal variant)** | `HexagonalAuthFactory` is the only place that knows the core and the concrete adapters; contract tests and benchmarks obtain the configured `AuthService` from it. |
+| **Composition root / factory (hexagonal variant)** | `HexagonalAuthFactory` is the only place that knows the core and the concrete adapters; contract tests and benchmarks obtain the configured service from it. |
 
 The god-class baseline uses none of them on purpose. Its problems are listed in [its readme](auth-godclass/auth-godclass-readme.md).
 
@@ -101,15 +101,15 @@ The god-class baseline uses none of them on purpose. Its problems are listed in 
 - [x] Added random six-digit MFA challenges that expire after 15 seconds and can be resent in the MFA-capable variants.
 - [x] Fixed the interactive demo stopping with an exception on invalid input (registration, login, MFA code).
 - [x] Implemented the god-class baseline (`auth-godclass`), then added MFA to it as change request CR2.
-- [x] Implemented the hexagonal variant without MFA (`auth-hexagonal`): application core, five outbound ports, in-memory/strategy/event-bus adapters, scripted demo and factory.
-- [ ] Add MFA (CR2) to the hexagonal variant in a separate pull request.
+- [x] Implemented the hexagonal variant (`auth-hexagonal`): application core, outbound ports, in-memory/strategy/event-bus adapters, scripted demo and factory.
+- [x] Added MFA (CR2) to the hexagonal variant, with two more ports.
 - [x] Added automated tests for the hexagonal variant (core with fake ports, adapters, wired smoke test).
 - [x] Implement and connect the event-driven variant.
 - [x] Added automated tests covering equivalent behavior in each variant (`auth-contract-tests`).
 - [x] Added benchmarks, measurement scripts and the first results ([`experiments/`](experiments/README.md)).
 - [x] Added MFA (CR2) to the event-driven variant.
 - [ ] Add the other change requests: new hashing algorithm, audit logging, storage, new role or permission.
-- [ ] Create the required `M1`, `M2`, and `M3` tags (`M1` created).
+- [ ] Create the required `M1`, `M2`, and `M3` tags (`M1` and `M2` created).
 - [x] Produce the proposed architecture and diagrams ([`docs/architecture.md`](docs/architecture.md)).
 - [x] Produce the milestone 1 presentation ([`docs/presentations/M1.pdf`](docs/presentations/M1.pdf), source [`M1.pptx`](docs/presentations/M1.pptx)).
 - [x] Produce the milestone 2 presentation ([`docs/presentations/M2.pdf`](docs/presentations/M2.pdf), source [`M2.pptx`](docs/presentations/M2.pptx)).
