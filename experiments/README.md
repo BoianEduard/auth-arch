@@ -15,7 +15,7 @@ Requires JDK 17+, Maven and Python 3.9+. The charts also need matplotlib (`pip i
 
 ```bash
 mvn -q install
-python3 experiments/run_benchmarks.py --out experiments/my-run   # about 75 minutes
+python3 experiments/run_benchmarks.py --out experiments/my-run   # about 80 minutes
 java -jar auth-benchmarks/target/benchmarks.jar PartsBenchmark -rf json -rff experiments/my-run/parts.json
 python3 experiments/summarize.py experiments/my-run
 python3 experiments/structure.py experiments/my-run
@@ -31,14 +31,12 @@ Four operations from `AuthService`, on in-memory storage with 1,000 users:
 |---|---|
 | `verify` | check the signature, the expiry and the revocation of an access token |
 | `refresh` | exchange a refresh token for a new session |
-| `login` | from credentials to a session |
+| `login` | from credentials to a session, including the MFA step |
 | `loginWrongPassword` | a login rejected because of the password |
 
 Each one is measured in three ways: mean latency with one client, latency percentiles with one client, and throughput with four clients.
 
 `PartsBenchmark` measures pieces of these operations on their own: checking and issuing a token and checking a password, which are the same in every variant, and publishing one event, which the god class does not do. It shows how much of an operation does not depend on the architecture.
-
-`login` compares only variants with the same MFA support, because the second step is extra work (`NOT_COMPARABLE` in `run_benchmarks.py`). In the M2 results Layered is missing there: it was the only variant with MFA.
 
 ## How the comparison is kept fair
 

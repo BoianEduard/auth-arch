@@ -30,7 +30,7 @@ class Variant(NamedTuple):
 
 VARIANTS = [
     Variant(module="auth-godclass", name="God class", main_class="AuthManager"),
-    Variant(module="auth-layered", name="Layered (with MFA)", main_class="LayeredAuthService"),
+    Variant(module="auth-layered", name="Layered", main_class="LayeredAuthService"),
     Variant(module="auth-hexagonal", name="Hexagonal", main_class="AuthApplicationService"),
     Variant(module="auth-event_driven", name="Event-driven", main_class="EventDrivenAuthService"),
 ]
