@@ -1,6 +1,6 @@
 # Architecture
 
-Diagrams of the four variants. Solid green boxes are implemented, grey boxes are shared components from `auth-support`, and dashed amber boxes are planned.
+Diagrams of the four variants. Green boxes belong to the variant, grey boxes are shared components from `auth-support`.
 
 ## 1. Modules
 
@@ -166,7 +166,7 @@ If a challenge issued at registration is still valid, `login` returns that chall
 
 ## 5. The other variants
 
-Each of them first implemented the base `AuthService`, without MFA. MFA is change request CR2 and is added in a separate pull request, so that the cost of the change can be measured.
+Each of them first implemented the base `AuthService`, without MFA. MFA is change request CR2 and was added in a separate pull request, so that the cost of the change could be measured.
 
 ### 5.1 God class (anti-pattern baseline, with MFA)
 
@@ -178,14 +178,13 @@ flowchart LR
     client["Demo, tests, benchmarks"] --> god["<b>AuthManager</b> (god class)<br/>implements MfaCapableAuthService<br/>and AuthorizationService<br/><br/>hard-coded algorithms<br/>singleton with global state<br/>one large if/else<br/>role checks in several places"]:::done
 ```
 
-### 5.2 Hexagonal (ports and adapters; MFA planned)
+### 5.2 Hexagonal (ports and adapters, with MFA)
 
 The outbound ports belong to the core: the core defines them and depends only on them. Each dotted arrow points from an adapter to the port it implements. Details: [`auth-hexagonal-readme.md`](../auth-hexagonal/auth-hexagonal-readme.md).
 
 ```mermaid
 flowchart LR
     classDef done fill:#E6F4F1,stroke:#0E7C66,color:#132033
-    classDef planned fill:#FFF7ED,stroke:#B45309,stroke-dasharray:5 4,color:#132033
 
     subgraph driving["Driving adapters"]
         cli["HexagonalDemo"]:::done
@@ -193,15 +192,16 @@ flowchart LR
         jmh["Benchmarks"]:::done
     end
     subgraph core["Application core"]
-        inport["Inbound port<br/>AuthService"]:::done
-        usecases["AuthApplicationService<br/>register, login, verify,<br/>refresh, logout"]:::done
+        inport["Inbound port<br/>MfaCapableAuthService"]:::done
+        usecases["AuthApplicationService<br/>register, login, completeMfa,<br/>resendMfa, verify, refresh, logout"]:::done
         subgraph outports["Outbound ports"]
             store["UserStore"]:::done
             hashp["PasswordHashing"]:::done
             tokp["TokenIssuer"]:::done
             sess["SessionStore"]:::done
             evp["EventSink"]:::done
-            mfap["MfaCodeSender"]:::planned
+            chal["MfaChallengeStore"]:::done
+            mfap["MfaCodeSender"]:::done
         end
     end
     subgraph driven["Driven adapters"]
@@ -210,25 +210,28 @@ flowchart LR
         hmac["HmacTokenAdapter"]:::done
         ses["InMemorySessionStore"]:::done
         ebus["EventBusSink"]:::done
-        con["Code sender"]:::planned
+        cha["InMemoryMfaChallengeStore"]:::done
+        con["CallbackMfaCodeSender"]:::done
     end
 
     cli --> inport
     tst --> inport
     jmh --> inport
     inport --> usecases
-    usecases --> store & hashp & tokp & sess & evp & mfap
+    usecases --> store & hashp & tokp & sess & evp & chal & mfap
     store ~~~ mem
     hashp ~~~ sha
     tokp ~~~ hmac
     sess ~~~ ses
     evp ~~~ ebus
+    chal ~~~ cha
     mfap ~~~ con
     mem -.-> store
     sha -.-> hashp
     hmac -.-> tokp
     ses -.-> sess
     ebus -.-> evp
+    cha -.-> chal
     con -.-> mfap
 ```
 
