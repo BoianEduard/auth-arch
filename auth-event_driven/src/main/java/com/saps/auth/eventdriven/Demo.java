@@ -7,6 +7,8 @@ import com.saps.auth.api.AuthorizationService;
 import com.saps.auth.api.Identity;
 import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
+import com.saps.auth.api.MfaCapableAuthService;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.Permission;
 import com.saps.auth.api.RegisterRequest;
 import com.saps.auth.support.events.AuthEvent;
@@ -26,6 +28,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class Demo {
@@ -45,9 +48,10 @@ public final class Demo {
         SimpleEventBus eventBus = new SimpleEventBus();
         eventBus.subscribe(new DefaultRoleAssigner(assignments, "USER"));
         List<AuthEvent> observedEvents = new CopyOnWriteArrayList<>();
+        AtomicReference<String> deliveredCode = new AtomicReference<>();
         eventBus.subscribe(observedEvents::add);
 
-        EventDrivenAuthService auth = new EventDrivenAuthService(
+        MfaCapableAuthService auth = new EventDrivenAuthService(
                 new InMemoryUserRepository(),
                 new Sha256SaltedHasher(),
                 new HmacTokenService(
@@ -55,17 +59,34 @@ public final class Demo {
                         Duration.ofMinutes(15),
                         clock),
                 eventBus,
+                (username, code) -> deliveredCode.set(code),
                 clock);
 
         auth.register(new RegisterRequest("alice", "correct-horse"));
         require(assignments.rolesOf("alice").contains("USER"),
                 "UserRegistered should trigger default role assignment");
+        require(isSixDigitCode(deliveredCode.get()),
+                "Registration should deliver a six-digit MFA code");
 
         LoginResult result = auth.login(
                 new LoginRequest("alice", "correct-horse", null));
-        require(result instanceof LoginResult.Authenticated,
-                "Successful login should return an authenticated session");
-        AuthSession session = ((LoginResult.Authenticated) result).session();
+        require(result instanceof LoginResult.MfaRequired,
+                "Successful password verification should require MFA");
+        LoginResult.MfaRequired challenge = (LoginResult.MfaRequired) result;
+        String originalCode = deliveredCode.get();
+        expectFailure(AuthFailure.MFA_INVALID_CODE,
+                () -> auth.completeMfa(new MfaVerifyRequest(
+                        challenge.challengeToken(), differentCode(originalCode))));
+
+        LoginResult.MfaRequired resentChallenge =
+                auth.resendMfa(challenge.challengeToken());
+        require(resentChallenge.challengeToken().equals(challenge.challengeToken()),
+                "Resending should retain the challenge token");
+        require(isSixDigitCode(deliveredCode.get()),
+                "Resending should deliver a six-digit MFA code");
+        AuthSession session = auth.completeMfa(new MfaVerifyRequest(
+                resentChallenge.challengeToken(), deliveredCode.get()));
+
         Identity identity = auth.verify(session.accessToken().value());
         require(authorization.isAllowed(identity, profileRead),
                 "The event-assigned USER role should grant profile:read");
@@ -85,8 +106,21 @@ public final class Demo {
 
         require(observedEvents.stream().anyMatch(AuthEvent.LoginFailed.class::isInstance),
                 "Failed login should publish LoginFailed");
+        require(observedEvents.stream().anyMatch(AuthEvent.MfaChallengeIssued.class::isInstance),
+                "Issuing a challenge should publish MfaChallengeIssued");
+        require(observedEvents.stream().anyMatch(AuthEvent.MfaCodeResent.class::isInstance),
+                "Resending a code should publish MfaCodeResent");
         System.out.println("Event-driven auth demo passed.");
         observedEvents.forEach(event -> System.out.println("  " + event));
+    }
+
+    private static boolean isSixDigitCode(String code) {
+        return code != null && code.matches("[0-9]{6}");
+    }
+
+    private static String differentCode(String code) {
+        char replacement = code.charAt(0) == '0' ? '1' : '0';
+        return replacement + code.substring(1);
     }
 
     private static void require(boolean condition, String message) {

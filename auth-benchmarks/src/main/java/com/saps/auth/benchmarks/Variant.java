@@ -55,7 +55,7 @@ public enum Variant {
         AuthService create(BiConsumer<String, String> mfaCodeDelivery) {
             return new EventDrivenAuthService(
                     new com.saps.auth.eventdriven.data.InMemoryUserRepository(),
-                    new Sha256SaltedHasher(), tokens(), events(), CLOCK);
+                    new Sha256SaltedHasher(), tokens(), events(), mfaCodeDelivery, CLOCK);
         }
     };
 
