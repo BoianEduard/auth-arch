@@ -39,7 +39,7 @@ All variants should expose the same `auth-api` contract and implement equivalent
 | Layered | Implemented, with MFA | Presentation/service/data separation; the first variant. |
 | God-class baseline | Implemented, with MFA | Intentionally concentrated logic and dependencies, used as the less-structured comparison. |
 | Hexagonal | Implemented (base, no MFA) | Ports and adapters isolate application logic from external systems. |
-| Event-driven | Implemented (base authentication) | Events decouple selected workflows and reactions; MFA is deferred. |
+| Event-driven | Implemented, with MFA | Events decouple authentication workflows and reactions. |
 
 Diagrams of the variants: [`docs/architecture.md`](docs/architecture.md). How they differ and the first measurements: [`docs/milestones/M2.md`](docs/milestones/M2.md).
 
@@ -52,7 +52,7 @@ The anticipated benefits and costs below are hypotheses to verify, not results.
 | Layered | A very common structure for a service like this; the first variant implemented. | Clear separation of presentation, service, and data; easy to follow. | Cross-cutting changes, such as recording the client IP in audit events, touch several layers; the service class grows with every feature. |
 | God class | The anti-pattern reference: the course project compares patterns with their associated anti-patterns. | Fewest indirections; possibly the lowest call overhead. | High coupling; most changes and most tests touch the same class. |
 | Hexagonal | Isolates the use cases from storage, hashing, tokens, and code delivery. | Replacing storage or another adapter stays local; the core can be tested without infrastructure. | More interfaces and wiring code. |
-| Event-driven | Reactions such as role assignment and audit logging are natural event consumers. | New reactions can be added without changing the main flow. | The control flow is harder to follow; handler order and failures need explicit rules. |
+| Event-driven | Reactions such as role assignment and audit logging are natural event consumers; MFA codes are delivered through an injected callback. | New reactions can be added without changing the main flow. | The control flow is harder to follow; handler order and failures need explicit rules. |
 
 Current Maven modules:
 
@@ -63,7 +63,7 @@ Current Maven modules:
 | `auth-godclass` | God-class baseline: one class with everything inside, and a demo. |
 | `auth-layered` | Layered implementation and demo composition root. |
 | `auth-hexagonal` | Hexagonal implementation (application core, outbound ports, adapters), demo and factory. |
-| `auth-event_driven` | Event-driven implementation and executable demo. |
+| `auth-event_driven` | MFA-capable event-driven implementation and executable demo. |
 | `auth-contract-tests` | Behavior tests written only against `auth-api`; every variant runs them from its own module. |
 | `auth-benchmarks` | JMH benchmarks of the four variants. The scripts and the results are in [`experiments/`](experiments/README.md). |
 
@@ -97,8 +97,8 @@ The god-class baseline uses none of them on purpose. Its problems are listed in 
 - [x] Added repository abstractions and in-memory user, role, and role-assignment repositories.
 - [x] Added RBAC authorization and default-role assignment through an observer/event-bus flow.
 - [x] Implemented the layered registration, login, token verification, and authorization demo.
-- [x] Implemented the base event-driven `AuthService` variant and its demos.
-- [x] Added random six-digit MFA challenges that expire after 15 seconds and can be resent.
+- [x] Implemented the event-driven `MfaCapableAuthService` variant and its demo.
+- [x] Added random six-digit MFA challenges that expire after 15 seconds and can be resent in the MFA-capable variants.
 - [x] Fixed the interactive demo stopping with an exception on invalid input (registration, login, MFA code).
 - [x] Implemented the god-class baseline (`auth-godclass`), then added MFA to it as change request CR2.
 - [x] Implemented the hexagonal variant without MFA (`auth-hexagonal`): application core, five outbound ports, in-memory/strategy/event-bus adapters, scripted demo and factory.
@@ -107,7 +107,7 @@ The god-class baseline uses none of them on purpose. Its problems are listed in 
 - [x] Implement and connect the event-driven variant.
 - [x] Added automated tests covering equivalent behavior in each variant (`auth-contract-tests`).
 - [x] Added benchmarks, measurement scripts and the first results ([`experiments/`](experiments/README.md)).
-- [ ] Add MFA (CR2) to the event-driven variant in a separate pull request.
+- [x] Added MFA (CR2) to the event-driven variant.
 - [ ] Add the other change requests: new hashing algorithm, audit logging, storage, new role or permission.
 - [ ] Create the required `M1`, `M2`, and `M3` tags (`M1` created).
 - [x] Produce the proposed architecture and diagrams ([`docs/architecture.md`](docs/architecture.md)).
@@ -192,7 +192,7 @@ mvn -q -pl auth-hexagonal exec:java
 
 `mvn -q install` also runs the tests, including the shared contract tests on every variant.
 
-Run the event-driven demo, which exercises registration, login, event reactions,
+Run the event-driven demo, which exercises registration, MFA login, event reactions,
 refresh-token rotation, logout, and authorization:
 
 ```bash

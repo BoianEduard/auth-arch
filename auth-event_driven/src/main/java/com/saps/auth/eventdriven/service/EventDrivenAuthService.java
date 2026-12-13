@@ -2,12 +2,13 @@ package com.saps.auth.eventdriven.service;
 
 import com.saps.auth.api.AuthException;
 import com.saps.auth.api.AuthFailure;
-import com.saps.auth.api.AuthService;
 import com.saps.auth.api.AuthSession;
 import com.saps.auth.api.AuthToken;
 import com.saps.auth.api.Identity;
 import com.saps.auth.api.LoginRequest;
 import com.saps.auth.api.LoginResult;
+import com.saps.auth.api.MfaCapableAuthService;
+import com.saps.auth.api.MfaVerifyRequest;
 import com.saps.auth.api.RefreshToken;
 import com.saps.auth.api.RegisterRequest;
 import com.saps.auth.eventdriven.data.User;
@@ -17,24 +18,35 @@ import com.saps.auth.support.events.AuthEventPublisher;
 import com.saps.auth.support.hashing.PasswordHasher;
 import com.saps.auth.support.token.TokenService;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.BiConsumer;
 
-public final class EventDrivenAuthService implements AuthService {
+public final class EventDrivenAuthService implements MfaCapableAuthService {
 
+    private static final SecureRandom MFA_RANDOM = new SecureRandom();
+    private static final Duration MFA_CHALLENGE_TTL = Duration.ofSeconds(15);
     private static final Duration REFRESH_TOKEN_TTL = Duration.ofDays(30);
 
     private final UserRepository users;
     private final PasswordHasher hasher;
     private final TokenService tokens;
     private final AuthEventPublisher events;
+    private final BiConsumer<String, String> mfaCodeDelivery;
     private final Clock clock;
+    private final ConcurrentMap<String, MfaChallenge> mfaChallenges = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, String> registrationChallenges = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, RefreshSession> refreshSessions = new ConcurrentHashMap<>();
     private final Set<String> revokedAccessTokens = ConcurrentHashMap.newKeySet();
 
@@ -43,11 +55,13 @@ public final class EventDrivenAuthService implements AuthService {
             PasswordHasher hasher,
             TokenService tokens,
             AuthEventPublisher events,
+            BiConsumer<String, String> mfaCodeDelivery,
             Clock clock) {
         this.users = users;
         this.hasher = hasher;
         this.tokens = tokens;
         this.events = events;
+        this.mfaCodeDelivery = Objects.requireNonNull(mfaCodeDelivery, "mfaCodeDelivery");
         this.clock = clock;
     }
 
@@ -66,6 +80,8 @@ public final class EventDrivenAuthService implements AuthService {
             throw new AuthException(AuthFailure.USER_ALREADY_EXISTS, "Username taken");
         }
         events.publish(new AuthEvent.UserRegistered(user.username(), clock.instant()));
+        LoginResult.MfaRequired registrationChallenge = issueMfaChallenge(user.username());
+        registrationChallenges.put(user.username(), registrationChallenge.challengeToken());
     }
 
     @Override
@@ -83,9 +99,71 @@ public final class EventDrivenAuthService implements AuthService {
             throw new AuthException(AuthFailure.INVALID_CREDENTIALS, "Invalid credentials");
         }
 
-        AuthSession session = issueSession(request.username());
-        events.publish(new AuthEvent.LoginSucceeded(request.username(), clock.instant()));
-        return new LoginResult.Authenticated(session);
+        String registrationChallengeToken = registrationChallenges.remove(request.username());
+        if (registrationChallengeToken != null) {
+            MfaChallenge challenge = mfaChallenges.get(registrationChallengeToken);
+            if (challenge != null && clock.instant().isBefore(challenge.expiresAt())) {
+                return new LoginResult.MfaRequired(
+                        registrationChallengeToken, challenge.expiresAt());
+            }
+            mfaChallenges.remove(registrationChallengeToken);
+        }
+        return issueMfaChallenge(request.username());
+    }
+
+    @Override
+    public AuthSession completeMfa(MfaVerifyRequest request) {
+        if (request == null || isBlank(request.challengeToken()) || isBlank(request.code())) {
+            throw new AuthException(AuthFailure.INVALID_INPUT, "MFA challenge and code required");
+        }
+
+        MfaChallenge challenge = mfaChallenges.get(request.challengeToken());
+        if (challenge == null) {
+            throw invalidMfaCode();
+        }
+        if (!clock.instant().isBefore(challenge.expiresAt())) {
+            events.publish(new AuthEvent.LoginFailed(
+                    challenge.username(), AuthFailure.MFA_CHALLENGE_EXPIRED, clock.instant()));
+            throw new AuthException(
+                    AuthFailure.MFA_CHALLENGE_EXPIRED, "MFA challenge expired");
+        }
+
+        if (!MessageDigest.isEqual(
+                challenge.code().getBytes(StandardCharsets.UTF_8),
+                request.code().getBytes(StandardCharsets.UTF_8))) {
+            events.publish(new AuthEvent.LoginFailed(
+                    challenge.username(), AuthFailure.MFA_INVALID_CODE, clock.instant()));
+            throw invalidMfaCode();
+        }
+
+        if (!mfaChallenges.remove(request.challengeToken(), challenge)) {
+            throw invalidMfaCode();
+        }
+
+        events.publish(new AuthEvent.LoginSucceeded(challenge.username(), clock.instant()));
+        return issueSession(challenge.username());
+    }
+
+    @Override
+    public LoginResult.MfaRequired resendMfa(String challengeToken) {
+        if (isBlank(challengeToken)) {
+            throw new AuthException(AuthFailure.INVALID_INPUT, "MFA challenge required");
+        }
+
+        MfaChallenge previous = mfaChallenges.get(challengeToken);
+        if (previous == null) {
+            throw invalidMfaCode();
+        }
+
+        Instant expiresAt = clock.instant().plus(MFA_CHALLENGE_TTL);
+        MfaChallenge renewed = new MfaChallenge(
+                previous.username(), generateMfaCode(), expiresAt);
+        if (!mfaChallenges.replace(challengeToken, previous, renewed)) {
+            throw invalidMfaCode();
+        }
+        events.publish(new AuthEvent.MfaCodeResent(previous.username(), clock.instant()));
+        mfaCodeDelivery.accept(previous.username(), renewed.code());
+        return new LoginResult.MfaRequired(challengeToken, expiresAt);
     }
 
     @Override
@@ -161,12 +239,33 @@ public final class EventDrivenAuthService implements AuthService {
         return new AuthSession(accessToken, refreshToken);
     }
 
+    private LoginResult.MfaRequired issueMfaChallenge(String username) {
+        Instant expiresAt = clock.instant().plus(MFA_CHALLENGE_TTL);
+        String challengeToken = UUID.randomUUID().toString();
+        String code = generateMfaCode();
+        mfaChallenges.put(challengeToken, new MfaChallenge(username, code, expiresAt));
+        events.publish(new AuthEvent.MfaChallengeIssued(username, clock.instant()));
+        mfaCodeDelivery.accept(username, code);
+        return new LoginResult.MfaRequired(challengeToken, expiresAt);
+    }
+
+    private static String generateMfaCode() {
+        return String.format(Locale.ROOT, "%06d", MFA_RANDOM.nextInt(1_000_000));
+    }
+
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
 
+    private static AuthException invalidMfaCode() {
+        return new AuthException(AuthFailure.MFA_INVALID_CODE, "Invalid or expired MFA challenge");
+    }
+
     private static AuthException invalidRefreshToken() {
         return new AuthException(AuthFailure.INVALID_REFRESH_TOKEN, "Invalid refresh token");
+    }
+
+    private record MfaChallenge(String username, String code, Instant expiresAt) {
     }
 
     private record RefreshSession(String username, String accessToken, Instant expiresAt) {

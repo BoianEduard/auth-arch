@@ -13,7 +13,7 @@ flowchart LR
     api["<b>auth-api</b><br/>AuthService, MfaCapableAuthService,<br/>AuthorizationService, DTOs, AuthFailure"]:::done
     support["<b>auth-support</b><br/>hashing and token strategies,<br/>event bus, RBAC"]:::done
     layered["<b>auth-layered</b><br/>layered variant + demo"]:::done
-    evt["<b>auth-event_driven</b><br/>base auth variant + demo"]:::done
+    evt["<b>auth-event_driven</b><br/>MFA-capable variant + demo"]:::done
     god["<b>auth-godclass</b><br/>god-class baseline + demo"]:::done
     hex["<b>auth-hexagonal</b><br/>hexagonal variant + demo"]:::done
     tests["<b>auth-contract-tests</b><br/>the same behavior tests<br/>for every variant"]:::done
@@ -232,20 +232,21 @@ flowchart LR
     con -.-> mfap
 ```
 
-### 5.3 Event-driven (base authentication implemented; MFA deferred)
+### 5.3 Event-driven (implemented with MFA)
 
 ```mermaid
 flowchart LR
     classDef done fill:#E6F4F1,stroke:#0E7C66,color:#132033
     classDef shared fill:#F2F5F7,stroke:#5B6675,color:#132033
 
-    client["Demo"] --> handlers["<b>EventDrivenAuthService</b><br/>register, login, verify,<br/>refresh, logout"]:::done
-    handlers -->|"UserRegistered, LoginFailed,<br/>LoginSucceeded, SessionRefreshed,<br/>SessionLoggedOut"| bus(("SimpleEventBus")):::shared
+    client["Demo"] --> handlers["<b>EventDrivenAuthService</b><br/>register, login, MFA,<br/>verify, refresh, logout"]:::done
+    handlers -->|"UserRegistered, MfaChallengeIssued,<br/>MfaCodeResent, LoginFailed,<br/>LoginSucceeded, SessionRefreshed,<br/>SessionLoggedOut"| bus(("SimpleEventBus")):::shared
     bus --> roles["DefaultRoleAssigner"]:::shared
     bus --> audit["Independent event observer"]:::done
+    handlers -->|"challenge code callback"| delivery["Demo code delivery"]:::done
 ```
 
-The current module implements the base `AuthService` without MFA. The demo wires a
-default-role consumer and an independent event observer. MFA will be added in a
-separate future change. Event delivery currently uses the synchronous `SimpleEventBus`
+The demo wires a default-role consumer, an independent event observer, and a code
+delivery callback. MFA codes are delivered through that callback and are not included
+in published events. Event delivery currently uses the synchronous `SimpleEventBus`
 from `auth-support`.
